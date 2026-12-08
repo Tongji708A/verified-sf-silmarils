@@ -1,0 +1,241 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{mathtools}
+\usepackage{amsthm}
+\usepackage{newtxtext}
+\usepackage[vvarbb]{newtxmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usetikzlibrary{positioning}
+\usetikzlibrary{calc}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\dbltopfraction}{0.88}
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\textfraction}{0.10}
+
+\definecolor{figBlue}{HTML}{0055B3}
+\definecolor{figAmber}{HTML}{B82514}
+\definecolor{figTeal}{HTML}{006B38}
+\definecolor{figNavy}{HTML}{003366}
+\definecolor{fillBlue}{HTML}{D9EAF9}
+\definecolor{fillAmber}{HTML}{FADBD2}
+\definecolor{fillTeal}{HTML}{D4EFE0}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\SM}{\texorpdfstring{\textsf{SILMARILS}}{SILMARILS}}
+\newcommand{\SFSM}{\texorpdfstring{\textsf{SF-SILMARILS}}{SF-SILMARILS}}
+
+\begin{document}
+
+\title{[Preliminary Work] Receipt Extraction, Zero-Key Forgery and Masked-Shamir Repair of Quantum-Safe Designated-Verifier Signatures}
+
+\author{Hao~Xu,~\IEEEmembership{Member,~IEEE}%
+\thanks{\textbf{Preliminary Working Draft (December 2026, not yet peer-reviewed).} H.~Xu is with the College of Electronic and Information Engineering, Tongji University, Shanghai, China (electronic mail \texttt{hxu@tongji.edu.cn}). \textbf{Disclaimer and Rights Statement.} This preliminary manuscript reports independent non-commercial academic research provided strictly ``AS IS'' without warranty of any kind. All external schemes analyzed in this preliminary manuscript remain the exclusive intellectual property and credit of their respective original authors. Companion preliminary verification artifacts are archived at \url{https://github.com/Tongji708A/verified-sf-silmarils}.}}
+
+\maketitle
+
+\begin{abstract}
+Transferable designated-verifier (TDV) signatures combine compact pairwise authentication with selective public verification through verifier-issued receipts. Khodaiemehr et al.\ introduced \SM{} over $\mathbb{F}_p$ using $2$-out-of-$2$ Shamir secret sharing (\textsf{SSS}$_{2,2}$). They claimed receipt privacy, ROM/QROM unforgeability against non-designated parties, closed-form parameter extraction and $1/p$-secure three-party broadcast authentication. We refute all five claims across both the specification and the official Rust implementation over $256$-bit \texttt{secp256k1} $\mathbb{F}_p$. First, \textsf{Verify} enforces one linear equation in the hidden receipt $r = H(M, \mathrm{HMAC}_{k_{\mathrm{sig}}}(M))$ with nonzero coefficient $w_0 \sigma_4$. Every valid signature deterministically exposes $r$ ($1000/1000$), breaking strong unforgeability and cross-signer security ($1000/1000$). Second, third-party receipt verification omits message binding while canceling the signer key $K$. Outsiders forge zero-key universal receipts ($1000/1000$) and replay genuine receipts across messages ($1000/1000$). Third, the Section~5.2 extraction system has identically zero determinant ($C_w \equiv 0$, $1000/1000$) under a $(p-1)$-fold fiber invariance. Fourth, three-party \SM{} fails honest verification verbatim ($0/1000$) and breaks transferability under forwarding ($1000/1000$). Fifth, Algorithm~6 leaks the secret $x$ to an active verifier ($1000/1000$). We construct \SFSM{} with $2.50\times$ smaller $64\,\mathrm{B}$ signatures, $1.80\times$ faster signing and $28$ Lean~4.31.0 proofs.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Cryptanalysis, designated-verifier signatures, formal verification, information-checking protocols, quantum random oracle model, Shamir secret sharing.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw=figNavy, rounded corners=3pt, thick, align=center, minimum height=0.96cm, inner sep=4.2pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[font=\footnotesize\bfseries, text=figAmber] at (-4.50, 2.50) {(a) Five Algebraic \& Protocol Collapses in \SM{} (arXiv:2605.03230v2)};
+
+\node[box, fill=fillAmber, text width=4.38cm] (fspec) at (-6.95, 1.36) {Inhomogeneous Linear Check in Single Scalar $r$\\Unbound \texttt{verify\_with\_receipt} \& $K'$ Cancellation};
+\node[box, fill=fillAmber, text width=4.38cm] (fpat) at (-2.05, 1.36) {$(p{-}1)$-Fold Fiber ($C_w{\equiv}0, \det{\equiv}0$) in Sec.~5.2\\Randomized $\sigma_{\mathrm{alg}}$ in 3P \& Alg.~6 \texttt{ElsIf} Order};
+
+\node[box, fill=fillAmber, text width=4.38cm] (fbrkl) at (-6.95, -0.72) {$1000/1000$ $0$-Query Closed-Form Extraction of $r$\\$1000/1000$ Strong-EUF \& Cross-Signer Forgery\\$1000/1000$ $0$-Key \& Cross-Message Receipt Forgery};
+\node[box, fill=fillAmber, text width=4.38cm] (fbrkr) at (-2.05, -0.72) {$0/1000$ Unique Recovery of $s = K'$ ($\det = 0$)\\$0/1000$ Verbatim 3P \& $1000/1000$ Transfer Break\\$1000/1000$ Active-$\mathcal{P}_3$ Cleartext Leak of Secret $x$};
+
+\draw[arr, figAmber] (fspec.south) -- node[midway, left=2pt, font=\scriptsize] {ATK-1, 2} (fbrkl.north);
+\draw[arr, figAmber] (fpat.south) -- node[midway, right=2pt, font=\scriptsize] {ATK-3, 4, 5} (fbrkr.north);
+
+\node[font=\footnotesize\bfseries, text=figBlue] at (5.05, 2.50) {(b) Preimage-Committed Masked-Shamir Repair in \SFSM{}};
+
+\node[box, fill=fillBlue, text width=4.38cm] (pblind) at (2.60, 1.36) {$64\,\mathrm{B}$ Masked Share $\sigma = (s_0, t_1 = s_1 + u_2)$\\Hidden Preimage $\rho$ \& Full-Tuple $H_{\mathrm{bind}}$ Tag};
+\node[box, fill=fillBlue, text width=4.38cm] (pmask) at (7.50, 1.36) {Salted 3P Digest Checked by $\mathcal{P}_2$ Before IC\\Key-Only $(k_1, k_2)$ Reveal on Active $\mathcal{P}_3$ Reject};
+
+\node[box, fill=fillTeal, text width=9.25cm] (pout) at (5.05, -0.72) {$1000/1000$ 2P/3P Verify, $0/1000$ Receipt Leaks or Forgeries, $\mathsf{Adv}^{\mathrm{JSI}}{=}0.008$, $\mathsf{Adv}^{\mathrm{Sec}}{=}0.024$\\$|\sigma| = 64\,\mathrm{B}$ ($2.50\times$ Smaller), $12.63\,\mu\mathrm{s}$ Sign ($1.80\times$ Faster), Tight $(q_H{+}1)/p$ QROM, $28$ Lean~4 Proofs};
+
+\draw[arr, figBlue] (pblind.south) -- ($(pout.north)+(-2.45,0)$);
+\draw[arr, figBlue] (pmask.south) -- ($(pout.north)+(2.45,0)$);
+\draw[dashed, thick, gray!70] (0.28, -1.52) -- (0.28, 2.74);
+\end{tikzpicture}}
+\caption{Comparison between (a) the five algebraic, protocol and QROM reduction failures in \SM{}~\cite{khodaiemehr2026silmarils,eternax2026silmarilsrepo} and (b) our preimage-committed masked-Shamir and branch-safe broadcast IC framework \SFSM{}.}
+\label{fig:arch}
+\end{figure*}
+
+Designated-verifier proofs allow a signer to convince one chosen recipient while preventing third parties from distinguishing real signatures from verifier simulations~\cite{jakobsson1996designated}. Information-checking (IC) protocols extend unconditional authentication to three parties by mediating transfer through a holder over broadcast channels~\cite{cramer1999efficient,fitzi2004pseudosignatures,tyagi2023information}. Post-quantum ledger architectures seek to combine both ideas using symmetric hashes and finite-field secret sharing~\cite{shamir1979share,zhandry2019record} without lattice or hash-tree signature overhead.
+
+Khodaiemehr et al.~\cite{khodaiemehr2026silmarils} recently proposed \SM{} together with an open-source Rust reference implementation~\cite{eternax2026silmarilsrepo} over the $256$-bit \texttt{secp256k1} base field $\mathbb{F}_p$. Its two-party TDV mode outputs five $\mathbb{F}_p$ scalars ($160\,\mathrm{B}$) verified via \textsf{SSS}$_{2,2}^{-1}(V_0, V_1) = 0$ against a channel-derived receipt $r = H(M, \mathrm{HMAC}_{k_{\mathrm{sig}}}(M))$. Its three-party mode hashes $(M, \sigma_{\mathrm{alg}})$ into an affine IC protocol claiming simulation error $1/p$ across pure information-theoretic, ROM and QROM adversaries.
+
+We audit every equation, proof step and Rust function in \SM{}~\cite{khodaiemehr2026silmarils,eternax2026silmarilsrepo} and uncover five polynomial-time breaks (Fig.~\ref{fig:arch}). First, $\mathsf{SSS}_{2,2}^{-1}(V_0, V_1) = 0$ is a single inhomogeneous linear equation in $r$ with public nonzero coefficient $w_0 \sigma_4$. Every valid signature deterministically reveals $r$ in four field operations ($1000/1000$). An eavesdropper immediately fabricates $p^4 - p^3$ distinct valid signatures on $M$ ($1000/1000$) and impersonates other signers sharing the validator channel ($1000/1000$). Second, \texttt{verify\_with\_receipt} omits $M$ and cancels the signer secret $K'$ identically. Any key-free outsider forges receipts on arbitrary messages ($1000/1000$) and replays genuine receipts across messages ($1000/1000$). Third, Section~5.2 claims closed-form extraction of $(a_K, K')$. Yet Lagrange weights at zero satisfy $C_w = \lambda_0 w_0 + \lambda_1 w_1 \equiv 0$, yielding a rank-$1$ singular system ($\det \equiv 0$, $1000/1000$). Fourth, verbatim three-party \SM{} fails honest verification ($0/1000$) because $\mathcal{P}_3$ cannot recompute randomized $\sigma_{\mathrm{alg}}$. Forwarding $\sigma_{\mathrm{alg}}$ instead lets a corrupt $\mathcal{P}_1$ break transferability ($1000/1000$). Fifth, Algorithm~6 orders its \texttt{ElsIf} branches so an active $\mathcal{P}_3$ saying ``reject'' forces $\mathcal{P}_1$ to broadcast $x$ ($1000/1000$). Theorems~4 and~5 also rely on an invalid post-sampled \textsf{CoreForge} reduction.
+
+We design \SFSM{} over $256$-bit $\mathbb{F}_p$ and SHA-256/HMAC to fix all five failures and shrink signatures by $2.50\times$ ($64\,\mathrm{B}$). Our contributions are three-fold.
+\begin{enumerate}
+\item \emph{Complete Falsification of \SM{}.} We prove closed-form receipt extraction, zero-key and cross-message receipt forgery, Section~5.2 rank-$1$ singularity, three-party completeness/transferability failure, Algorithm~6 secrecy collapse and the ROM/QROM Case-2 reduction gap.
+\item \emph{Masked-Shamir and Branch-Safe IC Repair (\SFSM{}).} We construct a $64\,\mathrm{B}$ preimage-committed masked-Shamir TDV scheme and a salted-digest three-party IC protocol achieving $\Delta_{\mathrm{TV}} = 0$ JSI simulatability, tight $(q_H + 1)/p$ QROM strong unforgeability without oracle programming and $\varepsilon_{\mathrm{sec}} = 0$ active secrecy.
+\item \emph{256-Bit C11 Benchmarks and Lean~4.31.0 Proofs.} We release standalone C11 benchmarks over \texttt{secp256k1} $\mathbb{F}_p$ and twenty-eight zero-\texttt{sorry} Lean~4.31.0 theorems.
+\end{enumerate}
+
+\section{Review of \SM{}}
+\label{sec:review}
+
+Let $p = 2^{256} - 2^{32} - 977$ be the \texttt{secp256k1} base prime. For distinct public weights $w_0, w_1 \in \mathbb{F}_p^\ast$, $2$-out-of-$2$ Shamir sharing~\cite{shamir1979share} splits $s \in \mathbb{F}_p$ via $a \leftarrow \mathbb{F}_p$ into $(s_0, s_1) = (s + a w_0, s + a w_1)$ and reconstructs $\mathsf{SSS}_{2,2}^{-1}(v_0, v_1) = (w_0 v_1 - w_1 v_0)/(w_0 - w_1)$.
+
+\begin{itemize}
+\item \emph{Two-Party TDV Mode} (Section~4.2~\cite{khodaiemehr2026silmarils} and \texttt{src/signature.rs}~\cite{eternax2026silmarilsrepo}). The signer holds $\mathsf{sk} = K \in \mathbb{F}_p^\ast$ with $\mathsf{pk} = (w_0, w_1) = \mathrm{HKDF}(K)$ ($64\,\mathrm{B}$) and shares channel key $k_{\mathrm{sig}}$ with the designated verifier (DV). To sign $M$, \textsf{Sign} computes $n = \mathrm{HMAC}_{k_{\mathrm{sig}}}(M)$, $r = H(M, n)$, $K' = \mathrm{HMAC}_K(M)$ and $(K'_0, K'_1) = \mathsf{SSS}_{2,2}(K'; a_K)$. It samples $\alpha, \beta, b, d \leftarrow \mathbb{F}_p^\ast$, sets $\varepsilon = \alpha\beta$ and $(\varepsilon_0, \varepsilon_1) = \mathsf{SSS}_{2,2}(\varepsilon; a_\varepsilon)$, and outputs $\sigma_{\mathrm{alg}} = (\sigma_1, \dots, \sigma_5) \in \mathbb{F}_p^5$ ($160\,\mathrm{B}$) with $\sigma_1 = b(K' - r)$, $\sigma_2 = d b^{-1}$, $\sigma_3 = K'_1 d$, $\sigma_4 = d \varepsilon^{-1}\varepsilon_1$ and $\sigma_5 = d(K'_0 - r\varepsilon^{-1}\varepsilon_0)$. \textsf{Verify} rejects if $\sigma_4 = 0$ and otherwise checks $\mathsf{SSS}_{2,2}^{-1}(V_0, V_1) = 0$ for $V_0 = \sigma_1\sigma_2 - \sigma_5$ and $V_1 = \sigma_1\sigma_2 - \sigma_3 + r\sigma_4$. Third parties run \texttt{verify\_with\_receipt}$(\sigma_{\mathrm{alg}}, \mathsf{pk}, r)$.
+\item \emph{Three-Party Broadcast IC Mode} (Section~4.1, Algorithms~4--8~\cite{khodaiemehr2026silmarils}). Signer $\mathcal{P}_1$ computes $\sigma_{\mathrm{alg}} \leftarrow \mathsf{Sign}_K(M)$ and $x = H(M, \sigma_{\mathrm{alg}})$, samples $k_1, k_2, x', k'_2 \leftarrow \mathbb{F}_p$, sends $(x, x', \sigma, \sigma') = (x, x', k_1 x + k_2, k_1 x' + k'_2)$ to holder $\mathcal{P}_2$ and sends $(k_1, k_2, k'_2)$ to verifier $\mathcal{P}_3$. In Algorithm~5, $\mathcal{P}_2$ samples $e \leftarrow \mathbb{F}_p$ and broadcasts $(e, x_e, \sigma_e) = (e, x' + e x, \sigma' + e\sigma)$. In Algorithm~6, $\mathcal{P}_1$ checks $(x_e, \sigma_e)$ (broadcasting ``accept'' on match), $\mathcal{P}_3$ checks $\sigma_e = k_1 x_e + k'_2 + e k_2$, and resolution evaluates \texttt{If} $(\mathcal{P}_3\text{ accept} \wedge \mathcal{P}_1\text{ accept})$, \texttt{ElsIf} $(\mathcal{P}_3\text{ reject} \wedge \mathcal{P}_1\text{ accept}) \Rightarrow \mathcal{P}_1$ broadcasts $(x, \sigma)$, \texttt{ElsIf} $(\mathcal{P}_1\text{ says }\mathcal{P}_3\text{ corrupt}) \Rightarrow \mathcal{P}_1$ broadcasts $(k_1, k_2)$. In Transfer, $\mathcal{P}_2$ sends $(x, \sigma)$ to $\mathcal{P}_3$, who checks $\sigma = k_1 x + k_2$, recomputes $\sigma_{\mathrm{alg}}$ from $M$ and checks $H(M, \sigma_{\mathrm{alg}}) = x \wedge V(M, \sigma_{\mathrm{alg}}) = 0$.
+\end{itemize}
+
+\section{Cryptanalysis of \SM{}}
+\label{sec:attacks}
+
+\subsection{ATK-1 --- Closed-Form Receipt Extraction and Strong Forgery}
+
+\SM{} assumes the receipt $r = H(M, \mathrm{HMAC}_{k_{\mathrm{sig}}}(M))$ remains hidden from observers until released by the DV~\cite{khodaiemehr2026silmarils,eternax2026silmarilsrepo}. Theorem~5 (Game~3, line~1760) asserts that $(n, r)$ is independent of the adversary's view after signing queries. Verification refutes both statements deterministically.
+
+\begin{proposition}[Deterministic Receipt Extraction and Strong/Cross-Signer Forgery]
+\label{prop:atk1}
+Every valid \SM{} signature $\sigma = (\sigma_1, \dots, \sigma_5)$ under $\mathsf{pk} = (w_0, w_1)$ ($w_0, w_1 \in \mathbb{F}_p^\ast, w_0 \ne w_1$) satisfies $\sigma_4 \ne 0$ and $w_0(\sigma_1\sigma_2 - \sigma_3 + r\sigma_4) - w_1(\sigma_1\sigma_2 - \sigma_5) = 0$. Solving for $r$ yields the closed-form identity below.
+\begin{equation}
+\label{eq:atk1}
+r = \frac{w_1(\sigma_1\sigma_2 - \sigma_5) - w_0(\sigma_1\sigma_2 - \sigma_3)}{w_0\,\sigma_4}.
+\end{equation}
+From one observed signature on $M$, any passive adversary extracts $r$ in zero oracle queries with probability $1$. For any target public key $\mathsf{pk}' = (w'_0, w'_1)$ and any $(\sigma'_1, \sigma'_2, \sigma'_3, \sigma'_4 \in \mathbb{F}_p^\ast)$, setting $\sigma'_5 = \sigma'_1\sigma'_2 - (w'_0/w'_1)(\sigma'_1\sigma'_2 - \sigma'_3 + r\sigma'_4)$ passes \texttt{verify\_designated} with probability $1$.
+\end{proposition}
+
+Proposition~\ref{prop:atk1} breaks controlled transferability before the DV ever releases $r$. Setting $\mathsf{pk}' = \mathsf{pk}$ yields $p^3(p-1) - 1$ distinct valid signatures $\sigma' \ne \sigma$ on $M$ (breaking strong $\mathsf{EUF\text{-}CMA}^{\neg\mathsf{DV}}$). Setting $\mathsf{pk}' = \mathsf{pk}_{\mathrm{Carl}}$ impersonates any signer sharing validator channel key $k_{\mathrm{sig}}$.
+
+\subsection{ATK-2 --- Zero-Key and Cross-Message Receipt Forgery}
+
+Third parties lack $k_{\mathrm{sig}}$ and cannot test $r \stackrel{?}{=} H(M, \mathrm{HMAC}_{k_{\mathrm{sig}}}(M))$. In \texttt{src/signature.rs} (line~210)~\cite{eternax2026silmarilsrepo}, \texttt{verify\_with\_receipt}$(\sigma, \mathsf{pk}, r)$ omits $M$ while canceling $K'$ out of $\mathsf{SSS}_{2,2}^{-1}(V_0, V_1)$ identically.
+\begin{enumerate}
+\item \emph{Zero-Key Forgery ($0$ Queries).} Choosing $r^\star = 1$, $(\sigma^\star_1, \sigma^\star_2, \sigma^\star_3, \sigma^\star_4) = (11, 13, 17, 1)$ and $\sigma^\star_5 = 143 - (w_0/w_1)(126 + 1)$ passes \texttt{verify\_with\_receipt} for any victim $\mathsf{pk}$ and any message $M^\star$ ($1000/1000$).
+\item \emph{Replay of Genuine DV Receipts.} Even if third parties restrict receipts to an authenticated DV whitelist $r_A \in \mathcal{L}_{\mathrm{DV}}$ issued for message $M_A$, substituting $r_A$ into Proposition~\ref{prop:atk1} forges valid third-party signatures for any new message $M^\star \ne M_A$ ($1000/1000$, refuting lines~208--209 of \texttt{src/signature.rs}) and any public key $\mathsf{pk}'$ ($1000/1000$).
+\end{enumerate}
+
+\subsection{ATK-3 --- Rank-1 Degeneracy of Hidden-Parameter Extraction}
+
+Section~5.2 (lines~1302--1328)~\cite{khodaiemehr2026silmarils} claims explicit closed-form extraction of $(a_K, s = K')$ from $(C_w - r\alpha_a)a_K - r\alpha_s s = r\alpha_0$ and $w_1 R a_K + (R - 1)s = -r$, where $C_w = \lambda_0 w_0 + \lambda_1 w_1$.
+
+\begin{proposition}[Identical Determinant Vanishing and Fiber Invariance]
+\label{prop:atk3}
+For degree-$1$ Lagrange weights $\lambda_0 = -w_1/(w_0 - w_1)$ and $\lambda_1 = w_0/(w_0 - w_1)$, $C_w = \lambda_0 w_0 + \lambda_1 w_1 \equiv 0$ identically. For every valid signature generated from $(s, a_K, u = a_\varepsilon/\varepsilon, d, b)$ with $s \ne r$ and every $s^\star \in \mathbb{F}_p \setminus \{r\}$, setting $d^\star = d(s - r)/(s^\star - r)$, $b^\star = b(s - r)/(s^\star - r)$, $a_K^\star = (\sigma_3/d^\star - s^\star)/w_1$ and $u^\star = (\sigma_4/d^\star - 1)/w_1$ reproduces the exact five-tuple $(\sigma_1, \dots, \sigma_5)$.
+\end{proposition}
+
+All $p - 1$ scalars $s^\star \in \mathbb{F}_p \setminus \{r\}$ share one preimage fiber. The $2 \times 2$ extraction matrix has determinant $0$ on $100\%$ of valid signatures ($1000/1000$), making $K'$ unidentifiable.
+
+\subsection{ATK-4 and ATK-5 --- Three-Party and QROM Proof Collapses}
+
+Three-party \SM{} (Section~4.1 and Theorem~6) fails under every execution mode. Under verbatim lines~1088 and~1184, $\mathcal{P}_1$ never transmits $\sigma_{\mathrm{alg}}$ and $\mathcal{P}_3$ recomputes $\tilde{\sigma}_{\mathrm{alg}}$ from $M$. Because \textsf{Sign} draws six private TRNG scalars and uses private key $K$, $H(M, \tilde{\sigma}_{\mathrm{alg}}) = x$ fails in $1000/1000$ honest runs ($0.0\%$ completeness). If $\sigma_{\mathrm{alg}}$ is forwarded via $\mathcal{P}_2$, holder $\mathcal{P}_2$ lacks $k_{\mathrm{sig}}$ (\texttt{src/signature.rs} line~97) and cannot test $V = 0$. A corrupt $\mathcal{P}_1$ feeds $V \ne 0$ tuple $\sigma_{\mathrm{alg}}^\star$ and $x = H(M, \sigma_{\mathrm{alg}}^\star)$ into IC. Honest $\mathcal{P}_2$ outputs $z_2 = x \ne \bot$ while honest $\mathcal{P}_3$ outputs $z_3 = \bot$ ($1000/1000$ transferability break vs.\ $1/p$).
+
+In Algorithm~6 (lines~1122--1162), honest $\mathcal{P}_1$ broadcasts ``accept'' at line~1130 whenever $\mathcal{P}_2$ is honest. When active corrupt $\mathcal{P}_3$ broadcasts ``reject'' at line~1138, line~1151 runs \texttt{ElsIf} $(\mathcal{P}_3\text{ reject} \wedge \mathcal{P}_1\text{ accept})$ before line~1157. Line~1157 (\texttt{ElsIf} $\mathcal{P}_1\text{ says }\mathcal{P}_3\text{ corrupt}$) becomes dead code, while honest $\mathcal{P}_1$ broadcasts $(x, \sigma)$ in cleartext ($1000/1000$ leak, $d_{\mathrm{var}} = 1 - 1/p$). Finally, Theorems~4 and~5 bound Case~2 ($\mathcal{A}$ queries $H(M^\star, n^\star)$ before outputting $\sigma^\star$) via post-sampled Lemma~5 \textsf{CoreForge} ($1/p < 1$). Theorem~5 Game~2 also misapplies single-point measure-and-reprogram~\cite{unruh2015nizk} to hidden points $(M_i, n_i)$, ignoring $(2q_H + 1)^{2q_S}$ loss.
+
+\section{Repaired Framework --- \SFSM{}}
+\label{sec:repair}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig_silmarils_evaluation.pdf}
+\caption{Empirical C11 evaluation across $1000$ trials over the $256$-bit \texttt{secp256k1} prime field $\mathbb{F}_p$ ($p = 2^{256} - 2^{32} - 977$) with SHA-256, HMAC-SHA256 and HKDF-SHA256 on AMD Ryzen TR 7960X comparing \SM{}~\cite{khodaiemehr2026silmarils,eternax2026silmarilsrepo} against \SFSM{}.}
+\label{fig:eval}
+\end{figure*}
+
+\subsection{Design Rationale}
+
+Exposing two unmasked linear constraints on a single receipt scalar $r$ lets observers solve for $r$ and malleate shares. \SFSM{} transmits one Shamir share $s_0$ and masks the second share $s_1$ with a second random-oracle output $u_2$ keyed by a hidden preimage $\rho$. Full-context commitment hashing and key-only IC dispute resolution close every replay, transferability and secrecy flaw.
+
+\subsection{Two-Party and Three-Party Specification}
+
+Fix prime $p = 2^{256} - 2^{32} - 977$, PRF $F : \{0,1\}^{256} \times \{0,1\}^* \to \mathbb{F}_p$ and domain-separated random oracles $H_1, H_2, H_{\mathrm{bind}}, H_{\mathrm{3p}} : \{0,1\}^* \to \mathbb{F}_p$.
+
+\textbf{1) \textsf{SF-SILMARILS-2P} (\textsf{KeyGen}, \textsf{Sign}, \textsf{VerifyDV}, \textsf{VerifyRcpt}).}
+\begin{itemize}
+\item \textsf{KeyGen}$(1^\lambda)$: Sample $K \leftarrow \mathbb{F}_p^\ast$, derive distinct $w_0, w_1 \in \mathbb{F}_p^\ast$ via $\mathrm{HKDF}(K)$ ($\mathsf{pk}_{\mathcal{S}} = (w_0, w_1)$, $64\,\mathrm{B}$; $\mathsf{sk}_{\mathcal{S}} = K$, $32\,\mathrm{B}$) and establish $32\,\mathrm{B}$ pairwise key $k_{\mathrm{sig}}$ with DV $\mathsf{id}_{\mathcal{V}}$.
+\item \textsf{Sign}$(K, k_{\mathrm{sig}}, \mathsf{id}_{\mathcal{V}}, M)$: Sample $\mathsf{rnd} \leftarrow \{0,1\}^{256}$ and set hedged $s_0 = F_K(\texttt{"s0"} \parallel \mathsf{rnd} \parallel M) \in \mathbb{F}_p$. Form context $\mathsf{ctx} = (\mathsf{pk}_{\mathcal{S}}, \mathsf{id}_{\mathcal{V}}, M, s_0)$, compute hidden receipt preimage $\rho = F_{k_{\mathrm{sig}}}(\texttt{"rcpt"} \parallel \mathsf{ctx}) \in \mathbb{F}_p$ ($32\,\mathrm{B}$), query $u_1 = H_1(\mathsf{ctx} \parallel \rho)$ and $u_2 = H_2(\mathsf{ctx} \parallel \rho)$, set unique Shamir slope $a = (s_0 - u_1) w_0^{-1} \in \mathbb{F}_p$, $s_1 = u_1 + a w_1$ and $t_1 = s_1 + u_2 \in \mathbb{F}_p$, and output $\sigma = (s_0, t_1) \in \mathbb{F}_p^2$ ($64\,\mathrm{B}$).
+\item \textsf{VerifyDV}$(\mathsf{pk}_{\mathcal{S}}, \mathsf{id}_{\mathcal{V}}, k_{\mathrm{sig}}, M, \sigma = (s_0, t_1))$: Recompute $\rho = F_{k_{\mathrm{sig}}}(\texttt{"rcpt"} \parallel \mathsf{ctx})$, $u_1 = H_1(\mathsf{ctx} \parallel \rho)$ and $u_2 = H_2(\mathsf{ctx} \parallel \rho)$, unmask $s_1 = t_1 - u_2$, check $\mathsf{SSS}_{2,2}^{-1}(s_0, s_1) = u_1$ and extract unique slope $a = (s_1 - s_0)(w_1 - w_0)^{-1}$. To enable third-party verification, DV releases $\rho$ and logs $c = H_{\mathrm{bind}}(\mathsf{ctx} \parallel t_1 \parallel \rho)$ in $\mathcal{L}_{\mathcal{V}}$.
+\item \textsf{VerifyRcpt}$(\mathsf{pk}_{\mathcal{S}}, \mathsf{id}_{\mathcal{V}}, M, \sigma = (s_0, t_1), \rho, \mathcal{L}_{\mathcal{V}})$: Recompute $(u_1, u_2)$ from $(\mathsf{ctx}, \rho)$ and accept iff $\mathsf{SSS}_{2,2}^{-1}(s_0, t_1 - u_2) = u_1$ and $H_{\mathrm{bind}}(\mathsf{ctx} \parallel t_1 \parallel \rho) \in \mathcal{L}_{\mathcal{V}}$.
+\end{itemize}
+
+\textbf{2) \textsf{SF-SILMARILS-3P} (Salted-Digest Broadcast IC).}
+\begin{itemize}
+\item \textsf{Sign3P}: $\mathcal{P}_1$ samples $\eta, k_1, k_2, x', k'_2 \leftarrow \mathbb{F}_p$, sets $x = H_{\mathrm{3p}}(\mathsf{id}_{\mathcal{P}_1} \parallel M \parallel \eta)$, sends $(M, \eta, x, x', \sigma = k_1 x + k_2, \sigma' = k_1 x' + k'_2)$ privately to $\mathcal{P}_2$ and sends $(k_1, k_2, k'_2)$ privately to $\mathcal{P}_3$. Holder $\mathcal{P}_2$ aborts ($z_2 = \bot$) unless $x = H_{\mathrm{3p}}(\mathsf{id}_{\mathcal{P}_1} \parallel M \parallel \eta)$, then samples $e \leftarrow \mathbb{F}_p$ and broadcasts $(e, x_e = x' + e x, \sigma_e = \sigma' + e\sigma)$.
+\item \textsf{Resolve3P} and \textsf{Transfer3P}: If $(x_e, \sigma_e) \ne (x' + e x, \sigma' + e\sigma)$, $\mathcal{P}_1$ broadcasts $(\texttt{P2\_FAULT}, M_{\mathrm{bc}}, \eta_{\mathrm{bc}}, \sigma_{\mathrm{bc}})$, setting $x_{\mathrm{bc}} = H_{\mathrm{3p}}(\mathsf{id}_{\mathcal{P}_1} \parallel M_{\mathrm{bc}} \parallel \eta_{\mathrm{bc}})$, $z_2 = M_{\mathrm{bc}}$ and $k_2 \leftarrow \sigma_{\mathrm{bc}} - k_1 x_{\mathrm{bc}}$. Otherwise $\mathcal{P}_1$ broadcasts \texttt{P2\_OK} and $\mathcal{P}_3$ broadcasts \texttt{V\_OK} if $\sigma_e = k_1 x_e + k'_2 + e k_2$ else \texttt{V\_REJECT}. On \texttt{V\_REJECT}, $\mathcal{P}_1$ broadcasts \emph{only} $(k_1, k_2)$ (never $x$), and $\mathcal{P}_2$ sets $\sigma = k_1 x + k_2$. In Transfer, $\mathcal{P}_2$ sends $(M, \eta, x, \sigma)$ to $\mathcal{P}_3$, who outputs $z_3 = M$ iff $\sigma = k_1 x + k_2 \wedge x = H_{\mathrm{3p}}(\mathsf{id}_{\mathcal{P}_1} \parallel M \parallel \eta)$.
+\end{itemize}
+
+\begin{theorem}[QROM Strong Unforgeability, $\Delta_{\mathrm{TV}} = 0$ JSI Simulatability and $1/p$ Quantum $f_{\mathsf{DS}}$ Security]
+\label{thm:main}
+Over $\mathbb{F}_p$, \SFSM{} satisfies three guarantees.
+\begin{enumerate}
+\item \emph{Exact Completeness, $\Delta_{\mathrm{TV}} = 0$ JSI Simulatability and Rank-$2$ Extraction.} Every honest \textsf{SF-SILMARILS-2P} signature passes \textsf{VerifyDV} and \textsf{VerifyRcpt} with probability $1$ and determines unique slope $a = (s_1 - s_0)/(w_1 - w_0)$. Sampling $s_0^\star \leftarrow \mathbb{F}_p$ with $k_{\mathrm{sig}}$ simulates $(M, \sigma, \rho)$ at $\Delta_{\mathrm{TV}} = 0$ without $K$.
+\item \emph{Programming-Free QROM Strong-$\mathsf{EUF\text{-}CMA}^{\neg\mathsf{DV}}$ and Receipt Binding.} Against any QPT non-DV adversary $\mathcal{A}$ making $q_S$ signing queries, adaptive receipt-release queries and $q_H$ quantum RO queries, replacing $F_{k_{\mathrm{sig}}}$ by a random function evaluates $H_1, H_2$ honestly without RO programming. For any fresh $(M^\star, \sigma^\star = (s_0^\star, t_1^\star)) \notin \mathcal{Q}_{\mathrm{Sign}}$, same-$s_0$ uniqueness rules out $(M^\star, s_0^\star) \in \mathcal{Q}_{\mathrm{Sign}}$. Measuring Zhandry's size-$q_H$ compressed database~\cite{zhandry2019record} after $\mathcal{A}$ halts leaves $\rho^\star$ unqueried with probability $\ge 1 - q_H/p$, yielding $\mathsf{Adv}^{\mathrm{sEUF}}_{\mathrm{2P}}(\mathcal{A}) \le \mathsf{Adv}^{\mathrm{qPRF}}_F + (q_H + 1)/p + q_H^2/(2p)$.
+\item \emph{Quantum Three-Party $f_{\mathsf{DS}}$ Realization.} \textsf{SF-SILMARILS-3P} achieves $\varepsilon_{\mathrm{corr}} = 0$, $\varepsilon_{\mathrm{sec}} = 0$ against active quantum $\mathcal{P}_3$ (via bijection $x' \mapsto x' + e(x_0 - x_1)$), $\varepsilon_{\mathrm{trans}} \le 1/p$ against active $\mathcal{P}_1$ and $\varepsilon_{\mathrm{uf}} \le 1/p + q_H^2/(2p)$ against active $\mathcal{P}_2$.
+\end{enumerate}
+\end{theorem}
+
+\section{Formal Verification and C11 Evaluation}
+\label{sec:eval}
+
+\begin{table}[!t]
+\caption{Comparison of \SM{}~\cite{khodaiemehr2026silmarils,eternax2026silmarilsrepo} and \SFSM{} ($1000$ $256$-Bit $\mathbb{F}_p$ C11 Trials)}
+\label{tab:comp}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Metric / Security Property & \SM{}~\cite{khodaiemehr2026silmarils,eternax2026silmarilsrepo} & \SFSM{} (Ours) \\
+\midrule
+PK / SK / 2P Sig / Receipt Size & $64$ / $32$ / $160$ / $32\,\mathrm{B}$ & $64$ / $32$ / $\mathbf{64}$ ($\mathbf{2.50\times}$) / $32\,\mathrm{B}$ \\
+ATK-1 $0$-Query Receipt Leak & Broken ($1000 / 1000$, $100\%$) & $\mathbf{0 / 1000}$ ($\mathbf{0.0\%}$ leaked) \\
+Strong-EUF \& Cross-PK Forgery & Broken ($1000 / 1000$, $100\%$) & $\mathbf{0 / 1000}$ (even after $\rho$ release) \\
+ATK-2 $0$-Key / Replay Rcpt Forge & Broken ($1000 / 1000$, $100\%$) & $\mathbf{0 / 1000}$ ($H_{\mathrm{bind}}$ context-locked) \\
+Sec.~5.2 Slope/Parameter Extract & Singular ($\det = 0$, $0 / 1000$) & $\mathbf{1000 / 1000}$ (unique rank-$2$) \\
+3P Verbatim Honest / Trans.\ Break & $0 / 1000$ / $1000 / 1000$ break & $\mathbf{1000 / 1000}$ / $\mathbf{0 / 1000}$ break \\
+Alg.~6 Active-$\mathcal{P}_3$ Secrecy Leak & $1000 / 1000$ cleartext $x$ leak & $\mathbf{0 / 1000}$ ($\mathsf{Adv}^{\mathrm{Sec}} = 0.024$) \\
+2P \textsf{Sign} / \textsf{VerifyDV} Latency & $22.77\,\mu\mathrm{s}$ / $9.22\,\mu\mathrm{s}$ & $\mathbf{12.63\,\mu\mathrm{s}}$ ($\mathbf{1.80\times}$) / $10.90\,\mu\mathrm{s}$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Machine-Checked Lean~4.31.0 Proofs.} We proved twenty-eight theorems across four Lean~4.31.0~\cite{moura2021lean4} modules (\texttt{VerifiedSFSILMARILS}). Module~1 proves honest \SM{} verification, receipt extraction (\texttt{ATK-1}), strong/cross-PK forgery and zero-key forgery (\texttt{ATK-2}). It also proves $C_w \equiv 0$, fiber invariance (\texttt{ATK-3}) and three-party collapse (\texttt{ATK-4/5}). Module~2 proves \textsf{SF-SILMARILS-2P} completeness, rank-$2$ slope extraction, same-$s_0$ uniqueness, $1/|F|$ target uniqueness, \texttt{Equiv} mask bijection, $\Delta_{\mathrm{TV}} = 0$ JSI simulation and receipt non-replayability. Module~3 proves three-party IC completeness, key-only active-$\mathcal{P}_3$ response invariance, $\varepsilon_{\mathrm{sec}} = 0$ view bijection, dispute transferability and $1/|F|$ forgery bounds. Module~4 proves the \textsf{CoreForge} Case-2 gap, the $(q_H + 1)/p$ QROM bound and $2.50\times$ compression. Cold checks under \texttt{-DwarningAsError=true} and \texttt{\#print axioms} confirm zero \texttt{sorryAx}.
+
+\textbf{256-Bit \texttt{secp256k1} C11 Benchmarks.} We built four-limb $256$-bit $\mathbb{F}_p$, SHA-256, HMAC-SHA256 and HKDF-SHA256 in C11 (\texttt{Clang 22 -O3 -Werror}) on an x86-64 workstation (Table~\ref{tab:comp} and Fig.~\ref{fig:eval}). Verbatim \SM{} passed $1000/1000$ honest 2P checks while suffering $1000/1000$ receipt extraction, strong/cross-PK forgery, receipt forgery and $\det = 0$ singularity. Three-party \SM{} scored $0/1000$ verbatim acceptance, $1000/1000$ transferability breaks and $1000/1000$ active-$\mathcal{P}_3$ leaks. \SFSM{} achieved $1000/1000$ 2P/3P verification and slope extraction with $0/1000$ leaks or forgeries. It recorded $\mathsf{Adv}^{\mathrm{JSI}} = 0.008$, $\mathsf{Adv}^{\mathrm{Sec}} = 0.024$, $12.63\,\mu\mathrm{s}$ signing ($1.80\times$) and $64\,\mathrm{B}$ signatures ($2.50\times$).
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+\SM{}~\cite{khodaiemehr2026silmarils,eternax2026silmarilsrepo} leaks its secret receipt from every signature, permits zero-key receipt forgery and fails parameter extraction. Its three-party protocol also fails verbatim completeness, patched transferability and active secrecy. \SFSM{} restores tight QROM strong unforgeability, $\Delta_{\mathrm{TV}} = 0$ JSI simulatability and $1/p$-secure three-party transfer with $2.50\times$ smaller $64\,\mathrm{B}$ signatures and twenty-eight Lean~4.31.0 theorems.
+
+\textbf{Preliminary Work Notice.} This document is an unrefereed preliminary working draft released strictly ``AS IS'' for academic verification. All intellectual property and credit for external schemes remain exclusively with their original authors.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

@@ -1,0 +1,10 @@
+/.lake
+/.build_check
+/experiments/obj
+/experiments/*.exe
+/paper/*.aux
+/paper/*.bbl
+/paper/*.blg
+/paper/*.log
+/paper/*.out
+/paper/page_*.png

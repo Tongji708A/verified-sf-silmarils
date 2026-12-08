@@ -1,0 +1,45 @@
+import VerifiedSFSILMARILS
+
+/-!
+# Transitive Axiom Audit for `VerifiedSFSILMARILS` (`28` Theorems)
+
+Verifies that every theorem across all four modules relies solely on Lean 4's
+standard foundational axioms (`propext`, `Classical.choice`, `Quot.sound`),
+with zero `sorryAx` and zero custom axioms.
+-/
+
+-- Module 1: SILMARILSFalsification (7 theorems)
+#print axioms VerifiedSFSILMARILS.SILMARILSFalsification.silmarils_honest_signature_satisfies_verify
+#print axioms VerifiedSFSILMARILS.SILMARILSFalsification.atk1_closed_form_receipt_extraction
+#print axioms VerifiedSFSILMARILS.SILMARILSFalsification.atk1_strong_euf_and_cross_pk_malleability
+#print axioms VerifiedSFSILMARILS.SILMARILSFalsification.atk2_zerokey_third_party_receipt_forgery
+#print axioms VerifiedSFSILMARILS.SILMARILSFalsification.atk3_lagrange_weight_sum_identically_zero
+#print axioms VerifiedSFSILMARILS.SILMARILSFalsification.atk3_hidden_parameter_fiber_indistinguishability
+#print axioms VerifiedSFSILMARILS.SILMARILSFalsification.atk4_atk5_three_party_transfer_and_alg6_secrecy_collapse
+
+-- Module 2: TwoPartyMaskedShamirTDV (7 theorems)
+#print axioms VerifiedSFSILMARILS.TwoPartyMaskedShamirTDV.sf_2p_shamir_completeness_unconditional
+#print axioms VerifiedSFSILMARILS.TwoPartyMaskedShamirTDV.sf_2p_unique_rank2_slope_extraction
+#print axioms VerifiedSFSILMARILS.TwoPartyMaskedShamirTDV.sf_2p_same_s0_unique_valid_t1_nonmalleability
+#print axioms VerifiedSFSILMARILS.TwoPartyMaskedShamirTDV.sf_2p_fresh_mask_unique_target_forge_bound
+#print axioms VerifiedSFSILMARILS.TwoPartyMaskedShamirTDV.sf_2p_hidden_receipt_mask_bijection
+#print axioms VerifiedSFSILMARILS.TwoPartyMaskedShamirTDV.sf_2p_jsi_simulator_transcript_bijection
+#print axioms VerifiedSFSILMARILS.TwoPartyMaskedShamirTDV.sf_2p_context_bound_receipt_blocks_replay
+
+-- Module 3: ThreePartyBroadcastIC (7 theorems)
+#print axioms VerifiedSFSILMARILS.ThreePartyBroadcastIC.sf_3p_honest_ic_consistency_identity
+#print axioms VerifiedSFSILMARILS.ThreePartyBroadcastIC.sf_3p_honest_end_to_end_completeness
+#print axioms VerifiedSFSILMARILS.ThreePartyBroadcastIC.sf_3p_active_p3_reject_never_exposes_secret
+#print axioms VerifiedSFSILMARILS.ThreePartyBroadcastIC.sf_3p_active_p3_view_blinding_bijection
+#print axioms VerifiedSFSILMARILS.ThreePartyBroadcastIC.sf_3p_corrupt_p1_resolution_branches_exact_transfer
+#print axioms VerifiedSFSILMARILS.ThreePartyBroadcastIC.sf_3p_corrupt_p1_bad_tag_unique_passing_challenge
+#print axioms VerifiedSFSILMARILS.ThreePartyBroadcastIC.sf_3p_corrupt_p2_forgery_unique_secret_slope
+
+-- Module 4: QROMBoundsAndFootprint (7 theorems)
+#print axioms VerifiedSFSILMARILS.QROMBoundsAndFootprint.coreforge_post_sampling_incompatible_with_pre_query_forgery
+#print axioms VerifiedSFSILMARILS.QROMBoundsAndFootprint.sf_2p_qrom_compressed_oracle_forgery_bound
+#print axioms VerifiedSFSILMARILS.QROMBoundsAndFootprint.sf_2p_strong_euf_cma_total_advantage_bound
+#print axioms VerifiedSFSILMARILS.QROMBoundsAndFootprint.sf_3p_quantum_fds_simulation_error_bound
+#print axioms VerifiedSFSILMARILS.QROMBoundsAndFootprint.secp256k1_field_prime_256bit_scale
+#print axioms VerifiedSFSILMARILS.QROMBoundsAndFootprint.sf_silmarils_signature_wire_compression
+#print axioms VerifiedSFSILMARILS.QROMBoundsAndFootprint.sf_silmarils_field_op_and_trng_reduction
