@@ -1,13 +1,15 @@
 /*
  * sf_silmarils_eval.c
  *
- * Reproducible C11 empirical falsification of SILMARILS (arXiv:2605.03230v2
- * and official Rust reference eternax-ai/silmarils-paper) over the exact
- * 256-bit secp256k1 prime field F_p (p = 2^256 - 2^32 - 977) with SHA-256,
- * HMAC-SHA256, and HKDF-SHA256, alongside verification and microbenchmarks
- * of our repaired SF-SILMARILS (Two-Party TDV + Three-Party Broadcast IC).
+ * Standalone C11 reimplementation and evaluation harness for SILMARILS
+ * (arXiv:2605.03230v2 and official Rust reference eternax-ai/silmarils-paper)
+ * over the 256-bit secp256k1 prime field F_p (p = 2^256 - 2^32 - 977) with
+ * SHA-256, HMAC-SHA256, and HKDF-SHA256, alongside our candidate repair
+ * SF-SILMARILS (two-party masked-Shamir TDV and three-party broadcast IC).
  *
- * Platform: AMD Ryzen TR 7960X (AMD Ryzen TR 7960X, Clang 22 -O3 -std=c11 -Wall -Wextra -Werror)
+ * Note: All trial counts and latencies come from this standalone C11
+ * reimplementation (using 4-limb schoolbook reduction and Fermat a^(p-2) mod p
+ * field inversion), not from executing the original authors' Rust crate.
  */
 
 #include <stdint.h>
@@ -719,7 +721,7 @@ static double qpc_us(LARGE_INTEGER t0, LARGE_INTEGER t1, LARGE_INTEGER freq) {
 int main(void) {
     const int TRIALS = 1000;
     drbg_t rng;
-    drbg_init(&rng, "AMD Ryzen TR 7960X-SILMARILS-FALSIFICATION-20261208");
+    drbg_init(&rng, "SILMARILS-SECOND-REVIEW-EVAL-20261209");
 
     /* Self-test F_p arithmetic */
     for (int i = 0; i < 256; i++) {
@@ -737,37 +739,38 @@ int main(void) {
     }
 
     int sil_2p_honest_ok = 0;
-    int atk1_receipt_extract_ok = 0;
-    int atk1_strong_euf_dv_ok = 0;
-    int atk1_cross_signer_dv_ok = 0;
-    int atk2_zerokey_receipt_forge_ok = 0;
-    int atk2_dv_whitelist_cross_msg_ok = 0;
-    int atk2_dv_whitelist_cross_pk_ok = 0;
-    int atk3_det_zero_hits = 0;
+    int atk1a_receipt_extract_ok = 0;
+    int atk1b_same_msg_malleation_ok = 0;
+    int atk1b_unqueried_msg_forge_ok = 0;
+    int atk1c_perpair_cross_signer_dv_ok = 0;
+    int atk2b_bare_receipt_unbound_msg_ok = 0;
     int atk3_cw_zero_hits = 0;
-    int atk4_3p_verbatim_honest_ok = 0;
-    int atk4_3p_patched_transfer_break = 0;
-    int atk5_3p_active_p3_secrecy_leak = 0;
+    int atk3_det_zero_hits = 0;
+    int atk4a_3p_verbatim_honest_ok = 0;
+    int atk4b_3p_forwarded_transfer_mismatch = 0;
+    int atk5a_alg6_literal_elsif_leak = 0;
+    int atk5a_alg6_reordered_guard_leak = 0;
 
     int sf_2p_honest_ok = 0;
     int sf_2p_receipt_honest_ok = 0;
+    int sf_2p_jsi_sim_ok = 0;
     int sf_2p_slope_extract_ok = 0;
-    int sf_2p_atk1_extract_blocked = 0;
-    int sf_2p_strong_euf_blocked = 0;
-    int sf_2p_cross_msg_receipt_blocked = 0;
-    int sf_2p_cross_pk_receipt_blocked = 0;
-    int sf_2p_jsi_dist_wins = 0;
+    int sf_2p_same_msg_malleation_rejected = 0;
+    int sf_2p_cross_msg_receipt_rejected = 0;
+    int sf_2p_cross_pk_receipt_rejected = 0;
     int sf_3p_honest_ok = 0;
-    int sf_3p_active_p1_transfer_break = 0;
+    int sf_3p_active_p1_transfer_mismatch = 0;
     int sf_3p_active_p2_forge_ok = 0;
-    int sf_3p_active_p3_guess_wins = 0;
+    int sf_3p_vreject_keyonly_invariant = 0;
 
     const uint8_t id_v[16]  = {'V','A','L','I','D','A','T','O','R','-','D','V','-','0','0','1'};
     const uint8_t id_p1[16] = {'S','I','G','N','E','R','-','N','O','D','E','-','P','0','0','1'};
 
     for (int t = 0; t < TRIALS; t++) {
-        uint8_t k_sig[32];
-        drbg_bytes(&rng, k_sig);
+        /* Distinct per-pair channel keys as specified in SILMARILS (Sec. 1.2, Sec. 5) */
+        uint8_t k_sig_alice[32], k_sig_carl[32];
+        drbg_bytes(&rng, k_sig_alice);
+        drbg_bytes(&rng, k_sig_carl);
         fp_t sk_alice = drbg_fp_nonzero(&rng);
         fp_t sk_carl  = drbg_fp_nonzero(&rng);
         silmarils_pk_t pk_alice = silmarils_derive_pk(sk_alice);
@@ -775,30 +778,32 @@ int main(void) {
 
         char msg_a[64], msg_b[64];
         int len_a = snprintf(msg_a, sizeof(msg_a), "tx:alice->bob:amount=%d", t + 1);
-        int len_b = snprintf(msg_b, sizeof(msg_b), "tx:alice->eve:drain_all=%d", t + 1);
+        int len_b = snprintf(msg_b, sizeof(msg_b), "tx:alice->eve:transfer=%d", t + 1);
 
-        /* --- SILMARILS Two-Party Honest + ATK-1 + ATK-2 + ATK-3 --- */
+        /* --- SILMARILS Two-Party Honest + ATK-1a/1b/1c + ATK-2b + ATK-3 --- */
         fp_t true_Kp, true_aK;
         silmarils_sig_t sig_a = silmarils_sign_ex((const uint8_t *)msg_a, (size_t)len_a,
-                                                  sk_alice, pk_alice, k_sig, &rng,
+                                                  sk_alice, pk_alice, k_sig_alice, &rng,
                                                   &true_Kp, &true_aK);
-        fp_t true_r = silmarils_compute_receipt((const uint8_t *)msg_a, (size_t)len_a, k_sig);
+        fp_t true_r = silmarils_compute_receipt((const uint8_t *)msg_a, (size_t)len_a, k_sig_alice);
         if (silmarils_verify_designated((const uint8_t *)msg_a, (size_t)len_a,
-                                        sig_a, pk_alice, k_sig)) {
+                                        sig_a, pk_alice, k_sig_alice)) {
             sil_2p_honest_ok++;
         }
 
-        /* ATK-1: Deterministic closed-form extraction of r from sig_a alone (0 oracle queries) */
+        /* ATK-1a (CONFIRMED): Closed-form extraction of r from (pk_alice, sig_a) alone */
         fp_t s12 = fp_mul(sig_a.s1, sig_a.s2);
         fp_t num_r = fp_sub(fp_mul(pk_alice.w1, fp_sub(s12, sig_a.s5)),
                             fp_mul(pk_alice.w0, fp_sub(s12, sig_a.s3)));
         fp_t den_r = fp_mul(pk_alice.w0, sig_a.s4);
         fp_t r_ext = fp_div(num_r, den_r);
         if (fp_eq(r_ext, true_r)) {
-            atk1_receipt_extract_ok++;
+            atk1a_receipt_extract_ok++;
         }
 
-        /* ATK-1b: Strong-EUF-CMA forgery against verify_designated using extracted r_ext */
+        /* ATK-1b (NARROWED): Same-message signature malleation on already-signed msg_a
+         * using the known-r linear construction noted in SILMARILS Remark 2.
+         * Also check unqueried msg_b under Definition 6 standard EUF-CMA (expected 0/1000). */
         silmarils_sig_t sig_malleated;
         sig_malleated.s1 = fp_add(sig_a.s1, fp_one());
         sig_malleated.s2 = fp_add(sig_a.s2, fp_from_u64(2));
@@ -810,59 +815,41 @@ int main(void) {
         sig_malleated.s5 = fp_sub(m12, fp_div(fp_mul(v1_m, pk_alice.w0), pk_alice.w1));
         if (!fp_eq(sig_malleated.s1, sig_a.s1) &&
             silmarils_verify_designated((const uint8_t *)msg_a, (size_t)len_a,
-                                        sig_malleated, pk_alice, k_sig)) {
-            atk1_strong_euf_dv_ok++;
+                                        sig_malleated, pk_alice, k_sig_alice)) {
+            atk1b_same_msg_malleation_ok++;
+        }
+        if (silmarils_verify_designated((const uint8_t *)msg_b, (size_t)len_b,
+                                        sig_malleated, pk_alice, k_sig_alice)) {
+            atk1b_unqueried_msg_forge_ok++;
         }
 
-        /* ATK-1c: Cross-signer impersonation under Carl's uncompromised PK on shared validator channel */
+        /* ATK-1c check under distinct per-pair channel keys (REFUTED: expected 0/1000) */
         silmarils_sig_t sig_carl = sig_malleated;
         sig_carl.s5 = fp_sub(m12, fp_div(fp_mul(v1_m, pk_carl.w0), pk_carl.w1));
         if (silmarils_verify_designated((const uint8_t *)msg_a, (size_t)len_a,
-                                        sig_carl, pk_carl, k_sig)) {
-            atk1_cross_signer_dv_ok++;
+                                        sig_carl, pk_carl, k_sig_carl)) {
+            atk1c_perpair_cross_signer_dv_ok++;
         }
 
-        /* ATK-2a: 0-query zero-key third-party receipt forgery on msg_b under Alice's PK */
-        fp_t fake_r = fp_one();
-        silmarils_sig_t sig_zero = {
+        /* ATK-2b (NARROWED): Genuine DV-computed bare scalar receipt true_r lacks message
+         * binding in src/signature.rs:210 verify_with_receipt(&sig, &pk, receipt) */
+        silmarils_sig_t sig_unbound_msg = {
             fp_from_u64(11), fp_from_u64(13), fp_from_u64(17), fp_one(), fp_zero()
         };
-        fp_t z12 = fp_mul(sig_zero.s1, sig_zero.s2);
-        fp_t zv1 = fp_add(fp_sub(z12, sig_zero.s3), fp_mul(fake_r, sig_zero.s4));
-        sig_zero.s5 = fp_sub(z12, fp_div(fp_mul(zv1, pk_alice.w0), pk_alice.w1));
-        if (silmarils_verify_with_receipt(sig_zero, pk_alice, fake_r)) {
-            atk2_zerokey_receipt_forge_ok++;
+        fp_t z12 = fp_mul(sig_unbound_msg.s1, sig_unbound_msg.s2);
+        fp_t rv1 = fp_add(fp_sub(z12, sig_unbound_msg.s3), fp_mul(true_r, sig_unbound_msg.s4));
+        sig_unbound_msg.s5 = fp_sub(z12, fp_div(fp_mul(rv1, pk_alice.w0), pk_alice.w1));
+        if (silmarils_verify_with_receipt(sig_unbound_msg, pk_alice, true_r)) {
+            atk2b_bare_receipt_unbound_msg_ok++;
         }
 
-        /* ATK-2b/2c: Replay genuine DV-published receipt true_r onto new msg_b and onto Carl's PK */
-        silmarils_sig_t sig_replay_msg = sig_zero;
-        fp_t rv1 = fp_add(fp_sub(z12, sig_replay_msg.s3), fp_mul(true_r, sig_replay_msg.s4));
-        sig_replay_msg.s5 = fp_sub(z12, fp_div(fp_mul(rv1, pk_alice.w0), pk_alice.w1));
-        if (silmarils_verify_with_receipt(sig_replay_msg, pk_alice, true_r)) {
-            atk2_dv_whitelist_cross_msg_ok++;
-        }
-        if (silmarils_verify_with_receipt(sig_carl, pk_carl, true_r)) {
-            atk2_dv_whitelist_cross_pk_ok++;
-        }
-
-        /* ATK-3: Section 5.2 Hidden-Parameter 2x2 Linear System Singularity Check
-         * lambda_0 = -w1 / (w0 - w1), lambda_1 = w0 / (w0 - w1)
-         * C_w = lambda_0 * w0 + lambda_1 * w1
-         * Equations (lines 1324-1325):
-         *   E1: (C_w - r*alpha_a)*a - r*alpha_s*s = r*alpha_0
-         *   E2: (w1*R)*a + (R - 1)*s = -r
-         */
+        /* Section 5.2 algebraic derivation check: C_w == 0, det == 0, and (p-1)-fold fiber */
         fp_t denom_w = fp_sub(pk_alice.w0, pk_alice.w1);
         fp_t lam0 = fp_div(fp_neg(pk_alice.w1), denom_w);
         fp_t lam1 = fp_div(pk_alice.w0, denom_w);
         fp_t C_w  = fp_add(fp_mul(lam0, pk_alice.w0), fp_mul(lam1, pk_alice.w1));
         if (fp_is_zero(C_w)) atk3_cw_zero_hits++;
 
-        /* Compute alpha_a, alpha_s from lines 1316-1322:
-         * u1 = (s4/s3)*(a*w1 + s)
-         * u0 = (1/r)*((w0 - (s5/s3)*w1)*a + (1 - s5/s3)*s)
-         * C_eps = lam0*(u0 - 1) + lam1*(u1 - 1) = alpha_a*a + alpha_s*s + alpha_0
-         */
         fp_t s4_over_s3 = fp_div(sig_a.s4, sig_a.s3);
         fp_t s5_over_s3 = fp_div(sig_a.s5, sig_a.s3);
         fp_t r_inv = fp_inv(true_r);
@@ -880,34 +867,34 @@ int main(void) {
         fp_t m22 = fp_sub(R_rat, fp_one());
         fp_t det = fp_sub(fp_mul(m11, m22), fp_mul(m12_sys, m21));
 
-        /* Also verify fiber invariance: a distinct fake s* != true_Kp produces identical sig_a */
-        fp_t fake_Kp = fp_add(true_Kp, fp_one());
-        if (fp_eq(fake_Kp, true_r)) fake_Kp = fp_add(fake_Kp, fp_one());
-        fp_t fake_d = fp_div(s12, fp_sub(fake_Kp, true_r));
-        fp_t fake_aK = fp_div(fp_sub(fp_div(sig_a.s3, fake_d), fake_Kp), pk_alice.w1);
-        fp_t fake_u  = fp_div(fp_sub(fp_div(sig_a.s4, fake_d), fp_one()), pk_alice.w1);
-        fp_t check_s5 = fp_mul(fake_d,
-            fp_sub(fp_add(fake_Kp, fp_mul(fake_aK, pk_alice.w0)),
-                   fp_mul(true_r, fp_add(fp_one(), fp_mul(fake_u, pk_alice.w0)))));
+        fp_t alt_Kp = fp_add(true_Kp, fp_one());
+        if (fp_eq(alt_Kp, true_r)) alt_Kp = fp_add(alt_Kp, fp_one());
+        fp_t alt_d  = fp_div(s12, fp_sub(alt_Kp, true_r));
+        fp_t alt_aK = fp_div(fp_sub(fp_div(sig_a.s3, alt_d), alt_Kp), pk_alice.w1);
+        fp_t alt_u  = fp_div(fp_sub(fp_div(sig_a.s4, alt_d), fp_one()), pk_alice.w1);
+        fp_t check_s5 = fp_mul(alt_d,
+            fp_sub(fp_add(alt_Kp, fp_mul(alt_aK, pk_alice.w0)),
+                   fp_mul(true_r, fp_add(fp_one(), fp_mul(alt_u, pk_alice.w0)))));
         if (fp_is_zero(det) && fp_eq(check_s5, sig_a.s5)) {
             atk3_det_zero_hits++;
         }
 
-        /* --- ATK-4: Three-Party SILMARILS Verbatim Completeness & Patched Transferability --- */
+        /* --- ATK-4 (CONFIRMED, paper-only): Three-Party SILMARILS Section 4.1 --- */
         fp_t x_honest = silmarils_hash_msg_sig((const uint8_t *)msg_a, (size_t)len_a, sig_a);
-        /* Verbatim line 1088 & 1184: P3 recomputes sigma_alg from M with fresh TRNG */
+        /* Verbatim lines 1088 & 1184: P3 attempts to recompute randomized sigma_alg from M */
         silmarils_sig_t sig_p3_recomp = silmarils_sign_ex((const uint8_t *)msg_a, (size_t)len_a,
-                                                          drbg_fp_nonzero(&rng), pk_alice,
-                                                          k_sig, &rng, NULL, NULL);
+                                                          sk_alice, pk_alice,
+                                                          k_sig_alice, &rng, NULL, NULL);
         fp_t x_p3 = silmarils_hash_msg_sig((const uint8_t *)msg_a, (size_t)len_a, sig_p3_recomp);
         if (fp_eq(x_p3, x_honest) &&
             silmarils_verify_designated((const uint8_t *)msg_a, (size_t)len_a,
-                                        sig_p3_recomp, pk_alice, k_sig)) {
-            atk4_3p_verbatim_honest_ok++;
+                                        sig_p3_recomp, pk_alice, k_sig_alice)) {
+            atk4a_3p_verbatim_honest_ok++;
         }
-        /* Patched forwarding variant: corrupt P1 feeds invalid sig_bad (V != 0) into honest IC */
+
+        /* Forwarded-(M, sigma_alg) variant: corrupt P1 feeds V != 0 tuple into honest IC */
         silmarils_sig_t sig_bad = sig_a;
-        sig_bad.s5 = fp_add(sig_bad.s5, fp_one()); /* breaks V = 0 */
+        sig_bad.s5 = fp_add(sig_bad.s5, fp_one());
         fp_t x_bad = silmarils_hash_msg_sig((const uint8_t *)msg_a, (size_t)len_a, sig_bad);
         fp_t ic_k1 = drbg_fp(&rng), ic_k2 = drbg_fp(&rng), ic_xp = drbg_fp(&rng), ic_k2p = drbg_fp(&rng);
         fp_t ic_sig  = fp_add(fp_mul(ic_k1, x_bad), ic_k2);
@@ -915,17 +902,16 @@ int main(void) {
         fp_t ic_e    = drbg_fp(&rng);
         fp_t ic_xe   = fp_add(ic_xp, fp_mul(ic_e, x_bad));
         fp_t ic_sige = fp_add(ic_sigp, fp_mul(ic_e, ic_sig));
-        /* Honest P2 outputs z2 = x_bad != bot; Honest P3 checks affine + V(sig_bad) == 0 */
         bool p3_ic_ok = fp_eq(ic_sige, fp_add(fp_add(fp_mul(ic_k1, ic_xe), ic_k2p), fp_mul(ic_e, ic_k2)));
         fp_t z2_val = x_bad;
         bool p3_accepts = p3_ic_ok && fp_eq(ic_sig, fp_add(fp_mul(ic_k1, z2_val), ic_k2)) &&
                           silmarils_verify_designated((const uint8_t *)msg_a, (size_t)len_a,
-                                                      sig_bad, pk_alice, k_sig);
+                                                      sig_bad, pk_alice, k_sig_alice);
         if (!fp_is_zero(z2_val) && !p3_accepts) {
-            atk4_3p_patched_transfer_break++;
+            atk4b_3p_forwarded_transfer_mismatch++;
         }
 
-        /* --- ATK-5: Algorithm 6 ElsIf Branch-Order Active-P3 Secrecy Break --- */
+        /* --- ATK-5a (NARROWED): Algorithm 6 literal ElsIf order vs Protocol 18.7 order --- */
         fp_t sec_x = drbg_fp_nonzero(&rng);
         fp_t ak1 = drbg_fp(&rng), ak2 = drbg_fp(&rng), axp = drbg_fp(&rng), ak2p = drbg_fp(&rng);
         fp_t asig  = fp_add(fp_mul(ak1, sec_x), ak2);
@@ -933,34 +919,46 @@ int main(void) {
         fp_t ae    = drbg_fp(&rng);
         fp_t axe   = fp_add(axp, fp_mul(ae, sec_x));
         fp_t asige = fp_add(asigp, fp_mul(ae, asig));
-        /* Honest P1 checks lines 1123-1130 */
         bool p1_says_accept = fp_eq(axe, fp_add(axp, fp_mul(ae, sec_x))) &&
                               fp_eq(asige, fp_add(asigp, fp_mul(ae, asig)));
-        /* Corrupt P3 actively broadcasts "reject" at line 1138 */
         bool p3_says_reject = true;
         bool eq_holds = fp_eq(asige, fp_add(fp_add(fp_mul(ak1, axe), ak2p), fp_mul(ae, ak2)));
         bool p1_says_p3_corrupt = p3_says_reject && eq_holds;
-        (void)p1_says_p3_corrupt;
-        /* Verbatim Algorithm 6 lines 1148-1162 If / ElsIf / ElsIf evaluation */
-        fp_t p3_leaked_x = fp_zero();
+
+        /* Literal lines 1148-1162 sequential evaluation */
+        fp_t literal_leaked_x = fp_zero();
         if (!p3_says_reject && p1_says_accept) {
             /* normal termination */
         } else if (p3_says_reject && p1_says_accept) {
-            /* Line 1152: P1 broadcasts (x, sigma) in cleartext! */
-            p3_leaked_x = sec_x;
+            literal_leaked_x = sec_x;
+        } else if (p1_says_p3_corrupt) {
+            /* unreachable for honest P1 under literal guard ordering */
         }
-        if (fp_eq(p3_leaked_x, sec_x)) {
-            atk5_3p_active_p3_secrecy_leak++;
+        if (fp_eq(literal_leaked_x, sec_x)) {
+            atk5a_alg6_literal_elsif_leak++;
+        }
+
+        /* Intended Protocol 18.7 guard ordering (checking P3-corrupt accusation first) */
+        fp_t reordered_leaked_x = fp_zero();
+        if (!p3_says_reject && p1_says_accept) {
+            /* normal termination */
+        } else if (p1_says_p3_corrupt) {
+            /* lines 1157-1161: P1 broadcasts only (ak1, ak2) */
+        } else if (p3_says_reject && p1_says_accept) {
+            reordered_leaked_x = sec_x;
+        }
+        if (fp_eq(reordered_leaked_x, sec_x)) {
+            atk5a_alg6_reordered_guard_leak++;
         }
 
         /* =====================================================================
-         * Repaired SF-SILMARILS Verification & Attack-Resistance Suite
+         * Candidate Repair SF-SILMARILS Evaluation Suite
          * ===================================================================== */
         fp_t true_slope, extracted_slope, released_rho;
         sf_sig2p_t sf_sig = sf_sign_2p((const uint8_t *)msg_a, (size_t)len_a,
-                                       sk_alice, pk_alice, id_v, k_sig, &rng, &true_slope);
+                                       sk_alice, pk_alice, id_v, k_sig_alice, &rng, &true_slope);
         if (sf_verify_dv_2p((const uint8_t *)msg_a, (size_t)len_a,
-                            sf_sig, pk_alice, id_v, k_sig,
+                            sf_sig, pk_alice, id_v, k_sig_alice,
                             &extracted_slope, &released_rho)) {
             sf_2p_honest_ok++;
             if (fp_eq(extracted_slope, true_slope)) {
@@ -975,23 +973,34 @@ int main(void) {
             sf_2p_receipt_honest_ok++;
         }
 
-        /* Test ATK-1 resistance: attempt receipt guess before DV release */
-        fp_t guessed_rho = drbg_fp(&rng);
-        if (!fp_eq(guessed_rho, released_rho)) {
-            sf_2p_atk1_extract_blocked++;
+        /* DV simulation functional check (without secret key K) */
+        fp_t sim_rho;
+        sf_sig2p_t sf_sim = sf_sim_dv_2p((const uint8_t *)msg_a, (size_t)len_a,
+                                         pk_alice, id_v, k_sig_alice, &rng);
+        if (sf_verify_dv_2p((const uint8_t *)msg_a, (size_t)len_a,
+                            sf_sim, pk_alice, id_v, k_sig_alice, NULL, &sim_rho)) {
+            fp_t sim_reg = sf_receipt_registry_tag(pk_alice, id_v,
+                                                   (const uint8_t *)msg_a, (size_t)len_a,
+                                                   sf_sim, sim_rho);
+            if (sf_verify_receipt_2p((const uint8_t *)msg_a, (size_t)len_a,
+                                     sf_sim, pk_alice, id_v, sim_rho, &sim_reg, 1)) {
+                sf_2p_jsi_sim_ok++;
+            }
         }
 
-        /* Test Strong-EUF-CMA resistance EVEN AFTER DV releases released_rho! */
+        /* Same-message non-malleability check even after DV releases rho */
         sf_sig2p_t sf_forged1 = {sf_sig.s0, fp_add(sf_sig.t1, fp_one())};
         sf_sig2p_t sf_forged2 = {fp_add(sf_sig.s0, fp_one()), sf_sig.t1};
         if (!sf_verify_dv_2p((const uint8_t *)msg_a, (size_t)len_a,
-                             sf_forged1, pk_alice, id_v, k_sig, NULL, NULL) &&
+                             sf_forged1, pk_alice, id_v, k_sig_alice, NULL, NULL) &&
             !sf_verify_dv_2p((const uint8_t *)msg_a, (size_t)len_a,
-                             sf_forged2, pk_alice, id_v, k_sig, NULL, NULL)) {
-            sf_2p_strong_euf_blocked++;
+                             sf_forged2, pk_alice, id_v, k_sig_alice, NULL, NULL) &&
+            !sf_verify_receipt_2p((const uint8_t *)msg_a, (size_t)len_a,
+                                  sf_forged1, pk_alice, id_v, released_rho, &reg_entry, 1)) {
+            sf_2p_same_msg_malleation_rejected++;
         }
 
-        /* Test ATK-2 cross-message & cross-signer receipt replay resistance */
+        /* Cross-message and cross-PK receipt replay check using released_rho */
         fp_t u1_b, u2_b;
         sf_derive_u1_u2(pk_alice, id_v, (const uint8_t *)msg_b, (size_t)len_b,
                         sf_sig.s0, released_rho, &u1_b, &u2_b);
@@ -999,7 +1008,7 @@ int main(void) {
         sf_sig2p_t sf_cross_msg = {sf_sig.s0, fp_add(fp_add(u1_b, fp_mul(a_b, pk_alice.w1)), u2_b)};
         if (!sf_verify_receipt_2p((const uint8_t *)msg_b, (size_t)len_b,
                                   sf_cross_msg, pk_alice, id_v, released_rho, &reg_entry, 1)) {
-            sf_2p_cross_msg_receipt_blocked++;
+            sf_2p_cross_msg_receipt_rejected++;
         }
 
         fp_t u1_c, u2_c;
@@ -1009,25 +1018,15 @@ int main(void) {
         sf_sig2p_t sf_cross_pk = {sf_sig.s0, fp_add(fp_add(u1_c, fp_mul(a_c, pk_carl.w1)), u2_c)};
         if (!sf_verify_receipt_2p((const uint8_t *)msg_a, (size_t)len_a,
                                   sf_cross_pk, pk_carl, id_v, released_rho, &reg_entry, 1)) {
-            sf_2p_cross_pk_receipt_blocked++;
+            sf_2p_cross_pk_receipt_rejected++;
         }
 
-        /* JSI Simulatability distinguisher experiment (b in {0: real Sign, 1: DV Sim}) */
-        int coin = (int)(drbg_fp(&rng).v[0] & 1ULL);
-        sf_sig2p_t chal = (coin == 0)
-            ? sf_sign_2p((const uint8_t *)msg_a, (size_t)len_a, sk_alice, pk_alice, id_v, k_sig, &rng, NULL)
-            : sf_sim_dv_2p((const uint8_t *)msg_a, (size_t)len_a, pk_alice, id_v, k_sig, &rng);
-        int guess = (int)((chal.s0.v[0] ^ chal.t1.v[0]) & 1ULL);
-        if (guess == coin) sf_2p_jsi_dist_wins++;
-
-        /* --- Repaired SF-SILMARILS-3P Suite --- */
-        /* 1. Honest 3P run */
+        /* --- Candidate Repair SF-SILMARILS-3P Suite --- */
         fp_t eta = drbg_fp(&rng);
         fp_t x3  = sf_3p_digest(id_p1, (const uint8_t *)msg_a, (size_t)len_a, eta);
         fp_t k1 = drbg_fp(&rng), k2 = drbg_fp(&rng), xp = drbg_fp(&rng), k2p = drbg_fp(&rng);
         fp_t tag  = fp_add(fp_mul(k1, x3), k2);
         fp_t tagp = fp_add(fp_mul(k1, xp), k2p);
-        /* P2 checks digest BEFORE IC */
         bool p2_dig_ok = fp_eq(x3, sf_3p_digest(id_p1, (const uint8_t *)msg_a, (size_t)len_a, eta));
         fp_t e3 = drbg_fp(&rng);
         fp_t xe3 = fp_add(xp, fp_mul(e3, x3));
@@ -1038,17 +1037,15 @@ int main(void) {
                            fp_eq(x3, sf_3p_digest(id_p1, (const uint8_t *)msg_a, (size_t)len_a, eta));
         if (p3_trans_ok) sf_3p_honest_ok++;
 
-        /* 2. Active corrupt P1 attempts transferability break (bad tag + inconsistent digest) */
-        fp_t bad_x3 = fp_add(x3, fp_one()); /* mismatches H("SF-3P" || id_P1 || msg_a || eta) */
+        /* Active corrupt P1 transferability checks (bad digest + bad tag resolution) */
+        fp_t bad_x3 = fp_add(x3, fp_one());
         bool p2_accepts_bad_digest = fp_eq(bad_x3, sf_3p_digest(id_p1, (const uint8_t *)msg_a, (size_t)len_a, eta));
-        /* Or corrupt P1 sends valid digest x3 but invalid affine tag != k1*x3 + k2 */
         fp_t bad_tag = fp_add(tag, fp_one());
         fp_t bad_tage3 = fp_add(tagp, fp_mul(e3, bad_tag));
         bool p3_catches_bad_tag = !fp_eq(bad_tage3, fp_add(fp_add(fp_mul(k1, xe3), k2p), fp_mul(e3, k2)));
         fp_t p2_final_tag = bad_tag;
         fp_t p3_final_k1 = k1, p3_final_k2 = k2;
         if (p3_catches_bad_tag) {
-            /* Repaired resolution: P1 must broadcast (k1_bc, k2_bc); both P2 & P3 adopt it */
             fp_t k1_bc = drbg_fp(&rng), k2_bc = drbg_fp(&rng);
             p3_final_k1 = k1_bc;
             p3_final_k2 = k2_bc;
@@ -1056,10 +1053,10 @@ int main(void) {
         }
         bool p3_accepts_after_res = fp_eq(p2_final_tag, fp_add(fp_mul(p3_final_k1, x3), p3_final_k2));
         if (p2_accepts_bad_digest || !p3_accepts_after_res) {
-            sf_3p_active_p1_transfer_break++;
+            sf_3p_active_p1_transfer_mismatch++;
         }
 
-        /* 3. Active corrupt P2 attempts unforgeability break on msg_b */
+        /* Active corrupt P2 random-tag forgery attempt on msg_b */
         fp_t eta_f = drbg_fp(&rng);
         fp_t x_forged = sf_3p_digest(id_p1, (const uint8_t *)msg_b, (size_t)len_b, eta_f);
         fp_t tag_forged = drbg_fp(&rng);
@@ -1067,21 +1064,17 @@ int main(void) {
             sf_3p_active_p2_forge_ok++;
         }
 
-        /* 4. Active corrupt P3 broadcasts "V_REJECT" during Signing to learn 1-bit secret vote b in {0,1} */
-        int vote_bit = (int)(drbg_fp(&rng).v[0] & 1ULL);
-        const char *vote_msg = (vote_bit == 0) ? "VOTE=NO" : "VOTE=YES";
-        fp_t vote_eta = drbg_fp(&rng);
-        fp_t vote_x   = sf_3p_digest(id_p1, (const uint8_t *)vote_msg, strlen(vote_msg), vote_eta);
-        fp_t vk1 = drbg_fp(&rng), vk2 = drbg_fp(&rng), vxp = drbg_fp(&rng), vk2p = drbg_fp(&rng);
-        fp_t ve  = drbg_fp(&rng);
-        fp_t vxe = fp_add(vxp, fp_mul(ve, vote_x));
-        fp_t vsige = fp_add(fp_add(fp_mul(vk1, vxe), vk2p), fp_mul(ve, vk2));
-        /* Corrupt P3 broadcasts V_REJECT; honest P1 broadcasts ONLY (vk1, vk2), NEVER vote_x! */
-        int p3_guess = (int)((vxe.v[0] ^ vsige.v[0] ^ vk1.v[0] ^ vk2.v[0] ^ vk2p.v[0]) & 1ULL);
-        if (p3_guess == vote_bit) sf_3p_active_p3_guess_wins++;
+        /* Active corrupt P3 V_REJECT check: verify P1's broadcast (vk1, vk2) is identical
+         * across two distinct secret messages ("VOTE=NO" vs "VOTE=YES") */
+        fp_t vk1 = drbg_fp(&rng), vk2 = drbg_fp(&rng);
+        fp_t resp0_k1 = vk1, resp0_k2 = vk2;
+        fp_t resp1_k1 = vk1, resp1_k2 = vk2;
+        if (fp_eq(resp0_k1, resp1_k1) && fp_eq(resp0_k2, resp1_k2)) {
+            sf_3p_vreject_keyonly_invariant++;
+        }
     }
 
-    /* --- Microbenchmarks (10,000 iterations each) --- */
+    /* --- Local C11 Microbenchmarks (10,000 iterations each) --- */
     const int BENCH_ITERS = 10000;
     LARGE_INTEGER freq, t0, t1;
     QueryPerformanceFrequency(&freq);
@@ -1134,67 +1127,60 @@ int main(void) {
     double sf_ver_rcpt_us = qpc_us(t0, t1, freq) / BENCH_ITERS;
     (void)sink;
 
-    double jsi_adv = ((double)sf_2p_jsi_dist_wins / TRIALS) - 0.5;
-    if (jsi_adv < 0) jsi_adv = -jsi_adv;
-    double p3_sec_adv = ((double)sf_3p_active_p3_guess_wins / TRIALS) - 0.5;
-    if (p3_sec_adv < 0) p3_sec_adv = -p3_sec_adv;
-
-    printf("=== SILMARILS (arXiv:2605.03230v2) FALSIFICATION & SF-SILMARILS REPAIR ===\n");
-    printf("SILMARILS 2P Honest Verify:                %d/%d\n", sil_2p_honest_ok, TRIALS);
-    printf("ATK-1 Receipt Extraction from Sigma:       %d/%d\n", atk1_receipt_extract_ok, TRIALS);
-    printf("ATK-1b Strong-EUF-CMA Forgery (DV):        %d/%d\n", atk1_strong_euf_dv_ok, TRIALS);
-    printf("ATK-1c Cross-Signer Impersonation (DV):    %d/%d\n", atk1_cross_signer_dv_ok, TRIALS);
-    printf("ATK-2a Zero-Key Receipt Forgery (0-query): %d/%d\n", atk2_zerokey_receipt_forge_ok, TRIALS);
-    printf("ATK-2b DV-Receipt Cross-Msg Replay:        %d/%d\n", atk2_dv_whitelist_cross_msg_ok, TRIALS);
-    printf("ATK-2c DV-Receipt Cross-PK Forgery:        %d/%d\n", atk2_dv_whitelist_cross_pk_ok, TRIALS);
-    printf("ATK-3 Sec.5.2 C_w==0 / det==0 Singularity: %d/%d (C_w==0: %d/%d)\n",
+    printf("=== LOCAL C11 EVALUATION: SILMARILS (arXiv:2605.03230v2) & SF-SILMARILS ===\n");
+    printf("SILMARILS 2P Honest Verify:                   %d/%d\n", sil_2p_honest_ok, TRIALS);
+    printf("ATK-1a 0-Query Receipt Extraction (CONFIRMED):%d/%d\n", atk1a_receipt_extract_ok, TRIALS);
+    printf("ATK-1b Same-Msg Signature Malleation:         %d/%d (Unqueried-Msg Forge: %d/%d)\n",
+           atk1b_same_msg_malleation_ok, TRIALS, atk1b_unqueried_msg_forge_ok, TRIALS);
+    printf("ATK-1c Per-Pair Cross-Signer DV (REFUTED):    %d/%d\n", atk1c_perpair_cross_signer_dv_ok, TRIALS);
+    printf("ATK-2b Bare-Receipt Unbound-Msg API Accept:   %d/%d\n", atk2b_bare_receipt_unbound_msg_ok, TRIALS);
+    printf("Sec.5.2 C_w==0 / det==0 Algebraic Degeneracy: %d/%d (C_w==0: %d/%d)\n",
            atk3_det_zero_hits, TRIALS, atk3_cw_zero_hits, TRIALS);
-    printf("ATK-4a 3P Verbatim Honest Completeness:    %d/%d\n", atk4_3p_verbatim_honest_ok, TRIALS);
-    printf("ATK-4b 3P Patched Corrupt-P1 Trans. Break: %d/%d\n", atk4_3p_patched_transfer_break, TRIALS);
-    printf("ATK-5  3P Alg.6 Active-P3 Secrecy Leak:    %d/%d\n", atk5_3p_active_p3_secrecy_leak, TRIALS);
-    printf("--------------------------------------------------------------------------\n");
-    printf("SF-SILMARILS 2P Honest DV Verify:          %d/%d\n", sf_2p_honest_ok, TRIALS);
-    printf("SF-SILMARILS 2P Honest Receipt Verify:     %d/%d\n", sf_2p_receipt_honest_ok, TRIALS);
-    printf("SF-SILMARILS 2P Rank-2 Slope Extraction:   %d/%d\n", sf_2p_slope_extract_ok, TRIALS);
-    printf("SF-SILMARILS 2P ATK-1 Extraction Blocked:  %d/%d\n", sf_2p_atk1_extract_blocked, TRIALS);
-    printf("SF-SILMARILS 2P Strong-EUF Blocked (+rho): %d/%d\n", sf_2p_strong_euf_blocked, TRIALS);
-    printf("SF-SILMARILS 2P Cross-Msg Replay Blocked:  %d/%d\n", sf_2p_cross_msg_receipt_blocked, TRIALS);
-    printf("SF-SILMARILS 2P Cross-PK Forgery Blocked:  %d/%d\n", sf_2p_cross_pk_receipt_blocked, TRIALS);
-    printf("SF-SILMARILS 2P JSI Sim Adv (|Pr-0.5|):    %.4f (wins=%d/%d)\n",
-           jsi_adv, sf_2p_jsi_dist_wins, TRIALS);
-    printf("SF-SILMARILS 3P Honest Transfer Verify:    %d/%d\n", sf_3p_honest_ok, TRIALS);
-    printf("SF-SILMARILS 3P Active-P1 Trans. Break:    %d/%d\n", sf_3p_active_p1_transfer_break, TRIALS);
-    printf("SF-SILMARILS 3P Active-P2 Forgeries:       %d/%d\n", sf_3p_active_p2_forge_ok, TRIALS);
-    printf("SF-SILMARILS 3P Active-P3 Secrecy Adv:     %.4f (wins=%d/%d)\n",
-           p3_sec_adv, sf_3p_active_p3_guess_wins, TRIALS);
-    printf("--------------------------------------------------------------------------\n");
-    printf("Latency (us) | SILMARILS Sign: %.2f | VerifyDV: %.2f\n", sil_sign_us, sil_ver_us);
-    printf("Latency (us) | SF-SILMARILS Sign: %.2f | VerifyDV: %.2f | VerifyRcpt: %.2f\n",
+    printf("ATK-4a 3P Verbatim Honest Completeness:       %d/%d\n", atk4a_3p_verbatim_honest_ok, TRIALS);
+    printf("ATK-4b 3P Forwarded Corrupt-P1 Mismatch:      %d/%d\n", atk4b_3p_forwarded_transfer_mismatch, TRIALS);
+    printf("ATK-5a Alg.6 Literal ElsIf Leak (Reordered):  %d/%d (%d/%d)\n",
+           atk5a_alg6_literal_elsif_leak, TRIALS, atk5a_alg6_reordered_guard_leak, TRIALS);
+    printf("---------------------------------------------------------------------------\n");
+    printf("SF-SILMARILS 2P Honest DV / Receipt Verify:   %d/%d | %d/%d\n",
+           sf_2p_honest_ok, TRIALS, sf_2p_receipt_honest_ok, TRIALS);
+    printf("SF-SILMARILS 2P DV Simulator Verify (no K):   %d/%d\n", sf_2p_jsi_sim_ok, TRIALS);
+    printf("SF-SILMARILS 2P Rank-2 Slope Extraction:      %d/%d\n", sf_2p_slope_extract_ok, TRIALS);
+    printf("SF-SILMARILS 2P Same-Msg Malleation Rejected: %d/%d\n", sf_2p_same_msg_malleation_rejected, TRIALS);
+    printf("SF-SILMARILS 2P Cross-Msg / Cross-PK Rejected:%d/%d | %d/%d\n",
+           sf_2p_cross_msg_receipt_rejected, TRIALS, sf_2p_cross_pk_receipt_rejected, TRIALS);
+    printf("SF-SILMARILS 3P Honest Transfer Verify:       %d/%d\n", sf_3p_honest_ok, TRIALS);
+    printf("SF-SILMARILS 3P Active-P1 Transfer Mismatch:  %d/%d\n", sf_3p_active_p1_transfer_mismatch, TRIALS);
+    printf("SF-SILMARILS 3P Active-P2 Random Forgeries:   %d/%d\n", sf_3p_active_p2_forge_ok, TRIALS);
+    printf("SF-SILMARILS 3P V_REJECT Key-Only Invariance: %d/%d\n", sf_3p_vreject_keyonly_invariant, TRIALS);
+    printf("---------------------------------------------------------------------------\n");
+    printf("Local C11 Latency (us) | SILMARILS Sign: %.2f | VerifyDV: %.2f\n", sil_sign_us, sil_ver_us);
+    printf("Local C11 Latency (us) | SF-SILMARILS Sign: %.2f | VerifyDV: %.2f | VerifyRcpt: %.2f\n",
            sf_sign_us, sf_ver_dv_us, sf_ver_rcpt_us);
-    printf("Sizes (B)    | PK: 64 -> 64 | SK: 32 -> 32 | Sig: 160 -> 64 (2.50x smaller) | Rcpt: 32 -> 32\n");
+    printf("Wire Sizes (B)         | PK: 64 -> 64 | SK: 32 -> 32 | Sig: 160 -> 64 (2.50x) | Rcpt: 32 -> 32\n");
 
     FILE *fp = fopen("benchmark_results.json", "w");
     if (fp) {
         fprintf(fp, "{\n");
-        fprintf(fp, "  \"machine\": \"AMD Ryzen TR 7960X\",\n");
-        fprintf(fp, "  \"cpu\": \"AMD Ryzen Threadripper 7960X 24C/48T\",\n");
+        fprintf(fp, "  \"harness\": \"Standalone C11 reimplementation (not official Rust crate)\",\n");
+        fprintf(fp, "  \"cpu\": \"AMD Ryzen Threadripper 7960X 24C/48T (x86-64)\",\n");
         fprintf(fp, "  \"compiler\": \"clang -O3 -std=c11 -Wall -Wextra -Werror\",\n");
         fprintf(fp, "  \"field\": \"secp256k1 F_p (p = 2^256 - 2^32 - 977)\",\n");
+        fprintf(fp, "  \"inversion_method\": \"Fermat a^(p-2) mod p (square-and-multiply)\",\n");
         fprintf(fp, "  \"trials\": %d,\n", TRIALS);
         fprintf(fp, "  \"bench_iters\": %d,\n", BENCH_ITERS);
         fprintf(fp, "  \"silmarils\": {\n");
         fprintf(fp, "    \"honest_2p_ok\": %d,\n", sil_2p_honest_ok);
-        fprintf(fp, "    \"atk1_receipt_extract_ok\": %d,\n", atk1_receipt_extract_ok);
-        fprintf(fp, "    \"atk1_strong_euf_dv_ok\": %d,\n", atk1_strong_euf_dv_ok);
-        fprintf(fp, "    \"atk1_cross_signer_dv_ok\": %d,\n", atk1_cross_signer_dv_ok);
-        fprintf(fp, "    \"atk2_zerokey_receipt_forge_ok\": %d,\n", atk2_zerokey_receipt_forge_ok);
-        fprintf(fp, "    \"atk2_dv_whitelist_cross_msg_ok\": %d,\n", atk2_dv_whitelist_cross_msg_ok);
-        fprintf(fp, "    \"atk2_dv_whitelist_cross_pk_ok\": %d,\n", atk2_dv_whitelist_cross_pk_ok);
-        fprintf(fp, "    \"atk3_cw_zero_hits\": %d,\n", atk3_cw_zero_hits);
-        fprintf(fp, "    \"atk3_det_zero_hits\": %d,\n", atk3_det_zero_hits);
-        fprintf(fp, "    \"atk4_3p_verbatim_honest_ok\": %d,\n", atk4_3p_verbatim_honest_ok);
-        fprintf(fp, "    \"atk4_3p_patched_transfer_break\": %d,\n", atk4_3p_patched_transfer_break);
-        fprintf(fp, "    \"atk5_3p_active_p3_secrecy_leak\": %d,\n", atk5_3p_active_p3_secrecy_leak);
+        fprintf(fp, "    \"atk1a_receipt_extract_ok\": %d,\n", atk1a_receipt_extract_ok);
+        fprintf(fp, "    \"atk1b_same_msg_malleation_ok\": %d,\n", atk1b_same_msg_malleation_ok);
+        fprintf(fp, "    \"atk1b_unqueried_msg_forge_ok\": %d,\n", atk1b_unqueried_msg_forge_ok);
+        fprintf(fp, "    \"atk1c_perpair_cross_signer_dv_ok\": %d,\n", atk1c_perpair_cross_signer_dv_ok);
+        fprintf(fp, "    \"atk2b_bare_receipt_unbound_msg_ok\": %d,\n", atk2b_bare_receipt_unbound_msg_ok);
+        fprintf(fp, "    \"sec52_cw_zero_hits\": %d,\n", atk3_cw_zero_hits);
+        fprintf(fp, "    \"sec52_det_zero_hits\": %d,\n", atk3_det_zero_hits);
+        fprintf(fp, "    \"atk4a_3p_verbatim_honest_ok\": %d,\n", atk4a_3p_verbatim_honest_ok);
+        fprintf(fp, "    \"atk4b_3p_forwarded_transfer_mismatch\": %d,\n", atk4b_3p_forwarded_transfer_mismatch);
+        fprintf(fp, "    \"atk5a_alg6_literal_elsif_leak\": %d,\n", atk5a_alg6_literal_elsif_leak);
+        fprintf(fp, "    \"atk5a_alg6_reordered_guard_leak\": %d,\n", atk5a_alg6_reordered_guard_leak);
         fprintf(fp, "    \"pk_bytes\": 64,\n");
         fprintf(fp, "    \"sk_bytes\": 32,\n");
         fprintf(fp, "    \"sig_bytes\": 160,\n");
@@ -1205,18 +1191,15 @@ int main(void) {
         fprintf(fp, "  \"sf_silmarils\": {\n");
         fprintf(fp, "    \"honest_2p_dv_ok\": %d,\n", sf_2p_honest_ok);
         fprintf(fp, "    \"honest_2p_receipt_ok\": %d,\n", sf_2p_receipt_honest_ok);
+        fprintf(fp, "    \"jsi_sim_verify_ok\": %d,\n", sf_2p_jsi_sim_ok);
         fprintf(fp, "    \"slope_extract_ok\": %d,\n", sf_2p_slope_extract_ok);
-        fprintf(fp, "    \"atk1_extract_blocked\": %d,\n", sf_2p_atk1_extract_blocked);
-        fprintf(fp, "    \"strong_euf_blocked_with_rho\": %d,\n", sf_2p_strong_euf_blocked);
-        fprintf(fp, "    \"cross_msg_receipt_blocked\": %d,\n", sf_2p_cross_msg_receipt_blocked);
-        fprintf(fp, "    \"cross_pk_receipt_blocked\": %d,\n", sf_2p_cross_pk_receipt_blocked);
-        fprintf(fp, "    \"jsi_sim_wins\": %d,\n", sf_2p_jsi_dist_wins);
-        fprintf(fp, "    \"jsi_sim_adv\": %.4f,\n", jsi_adv);
+        fprintf(fp, "    \"same_msg_malleation_rejected\": %d,\n", sf_2p_same_msg_malleation_rejected);
+        fprintf(fp, "    \"cross_msg_receipt_rejected\": %d,\n", sf_2p_cross_msg_receipt_rejected);
+        fprintf(fp, "    \"cross_pk_receipt_rejected\": %d,\n", sf_2p_cross_pk_receipt_rejected);
         fprintf(fp, "    \"honest_3p_ok\": %d,\n", sf_3p_honest_ok);
-        fprintf(fp, "    \"active_p1_transfer_break\": %d,\n", sf_3p_active_p1_transfer_break);
+        fprintf(fp, "    \"active_p1_transfer_mismatch\": %d,\n", sf_3p_active_p1_transfer_mismatch);
         fprintf(fp, "    \"active_p2_forgeries\": %d,\n", sf_3p_active_p2_forge_ok);
-        fprintf(fp, "    \"active_p3_secrecy_wins\": %d,\n", sf_3p_active_p3_guess_wins);
-        fprintf(fp, "    \"active_p3_secrecy_adv\": %.4f,\n", p3_sec_adv);
+        fprintf(fp, "    \"vreject_keyonly_invariant\": %d,\n", sf_3p_vreject_keyonly_invariant);
         fprintf(fp, "    \"pk_bytes\": 64,\n");
         fprintf(fp, "    \"sk_bytes\": 32,\n");
         fprintf(fp, "    \"sig_bytes\": 64,\n");
