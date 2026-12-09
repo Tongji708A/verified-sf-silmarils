@@ -1,5 +1,9 @@
 # `[Preliminary Work]` `verified-sf-silmarils`: Closed-Form Receipt Extraction, Zero-Key Receipt Forgery & Broadcast Secrecy Cryptanalysis of `SILMARILS` (`arXiv:2605.03230v2`) and Masked-Shamir Repair (`SF-SILMARILS`) in Lean 4.31.0 & C11
 
+> [!WARNING]
+> **Status: unreviewed preliminary analysis.** This work has not been peer reviewed, and the original authors have not yet been contacted. The findings, attack models, and benchmark figures may contain errors or overstatements; the C11 baselines are mostly our own reimplementation of the original scheme, and the Lean proofs cover simplified algebraic models, not the full protocol. Corrections from the original authors and the community are welcome via GitHub issues.
+
+
 > [!NOTE]
 > **Preliminary Work, Disclaimer & Original Authors' Rights Notice**
 > - **Preliminary Work Status**: This repository and its companion manuscript (`paper/main.pdf`) constitute an **unrefereed preliminary working draft** (December 2026, not yet peer-reviewed), shared strictly `"AS IS"` without warranty of any kind for academic verification and discussion.
